@@ -58,7 +58,9 @@ def register_error_handlers(app: FastAPI) -> None:
         if code == "too_many_attempts":
             return error_response(code, "Too many failed attempts", 429)
         if code == "confirmation_required":
-            return error_response(code, "Bulk medium-risk command requires confirm=true", 409)
+            return error_response(
+                code, "A bulk command with a medium or high risk action needs confirm=true", 409
+            )
         return error_response(code, code, 403)
 
     @app.exception_handler(TimeoutError)

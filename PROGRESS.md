@@ -100,6 +100,7 @@
 - [x] `pytest` — 191 passed, 1 skipped (MySQL test, runs in CI), coverage 92.96 %
 
 ## Log (newest first; one line per checkpoint)
+- 2026-11 — Claude — version 0.2 drop written WITHOUT running tests: high risk actions (launch any app, kill_app, shutdown, unlock), assistant, encrypted provider keys, voice, web interface, gestures, room node, habits. See docs/TESTING_LATER.md
 - 2026-10-29 — Claude — live API test found 500 errors when adb is missing or the address is bad; fixed with clean 503/422, catch-all JSON handler, smoke-test script (43 checks pass), 9 new tests
 - 2026-10-18 — Claude — fixed 'No driver registered for windows_agent' (hub never created its MQTT bus), connect_async, 503 driver_unavailable, docs; verified end to end with a real Mosquitto broker
 - 2026-10-16 — Claude — tasks T1-T12: test/engine/events/clock fixes, MqttBus topic-filter bug, token default removed, 33 new tests, 7 docs, all checks green — (patch)

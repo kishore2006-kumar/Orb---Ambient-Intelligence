@@ -106,7 +106,7 @@ def run(url: str, token: str, device_id: str | None) -> None:
         f"{r.status_code} {r.text[:100]}",
     )
 
-    print("\n== Commands on a virtual device (all nine actions)")
+    print("\n== Commands on a virtual device (all twelve actions)")
     for action, params in [
         ("status", {}),
         ("wake", {}),
@@ -115,14 +115,19 @@ def run(url: str, token: str, device_id: str | None) -> None:
         ("volume_up", {}),
         ("volume_down", {}),
         ("lock", {}),
+        ("unlock", {}),
         ("sleep", {}),
         ("launch_app", {"app": "notepad"}),
+        ("kill_app", {"app": "notepad"}),
+        ("shutdown", {}),
     ]:
         r = command(virtual, action, params)
         status = body(r).get("status") if r.status_code == 200 else r.status_code
         check(f"{action} -> acked", status == "acked", f"{r.status_code} {r.text[:100]}")
     r = command(virtual, "lock")
     check("lock is classified as risk 'medium'", body(r).get("risk") == "medium")
+    r = command(virtual, "shutdown")
+    check("shutdown is classified as risk 'high'", body(r).get("risk") == "high")
 
     print("\n== Validation errors")
     check(
@@ -130,8 +135,8 @@ def run(url: str, token: str, device_id: str | None) -> None:
         code_of(command(virtual, "volume")) == "unknown_action",
     )
     check(
-        "unknown action 'unlock' -> 422 unknown_action",
-        code_of(command(virtual, "unlock")) == "unknown_action",
+        "unknown action 'reboot' -> 422 unknown_action",
+        code_of(command(virtual, "reboot")) == "unknown_action",
     )
     check(
         "launch_app without app -> 422 invalid_params",
@@ -147,11 +152,20 @@ def run(url: str, token: str, device_id: str | None) -> None:
     r = client.post("/commands", json={"command_type": "volume", "payload": {}}, headers=auth)
     check("old keys command_type/payload -> 422", r.status_code == 422)
 
+    check(
+        "unlock with a bad PIN -> 422 invalid_params",
+        code_of(command(virtual, "unlock", {"pin": "12"})) == "invalid_params",
+    )
+
     print("\n== iOS stub (status only)")
     check("iOS status -> acked", body(command(ios, "status")).get("status") == "acked")
     check(
         "iOS lock -> 422 unsupported_capability",
         code_of(command(ios, "lock")) == "unsupported_capability",
+    )
+    check(
+        "iOS unlock -> 422 unsupported_capability",
+        code_of(command(ios, "unlock")) == "unsupported_capability",
     )
 
     print("\n== Bulk commands")

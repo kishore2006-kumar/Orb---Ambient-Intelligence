@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from collections.abc import Callable
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -11,7 +13,7 @@ from sqlalchemy.orm import Session
 from hub import clock
 from hub.db.models import Command, CommandSource, CommandStatus, Risk
 from hub.drivers.registry import get_driver
-from hub.services.safety import get_risk, validate_action, validate_params
+from hub.services.safety import get_risk, redact_params, validate_action, validate_params
 
 
 def _device_has_capability(device: Any, action: str) -> bool:
@@ -30,6 +32,25 @@ def _merge_state(device: Any, driver_state: dict[str, Any], battery: int | None)
     if battery is not None:
         device.battery = battery
     return changed
+
+
+_UNLOCK_WINDOW = timedelta(minutes=5)
+_UNLOCK_MAX_ATTEMPTS = 3
+_unlock_attempts: dict[str, list[datetime]] = {}
+_unlock_lock = threading.Lock()
+
+
+def _check_unlock_throttle(device_id: str) -> None:
+    """Allow at most 3 unlock attempts per device in 5 minutes (protects against lock-outs)."""
+    now = clock.utcnow()
+    with _unlock_lock:
+        recent = [t for t in _unlock_attempts.get(device_id, []) if now - t < _UNLOCK_WINDOW]
+        if len(recent) >= _UNLOCK_MAX_ATTEMPTS:
+            _unlock_attempts[device_id] = recent
+            msg = "too_many_attempts"
+            raise PermissionError(msg)
+        recent.append(now)
+        _unlock_attempts[device_id] = recent
 
 
 def submit(
@@ -77,13 +98,16 @@ def submit(
         msg = params_err
         raise ValueError(msg)
 
+    if action == "unlock":
+        _check_unlock_throttle(device_id)
+
     risk: Risk = get_risk(action)
     now = clock.utcnow()
     command = Command(
         id=str(uuid.uuid4()),
         device_id=device_id,
         action=action,
-        params=params,
+        params=redact_params(params),
         source=source,
         risk=risk,
         status=CommandStatus.pending,
@@ -162,7 +186,7 @@ def submit_bulk(
 
     # 2. Confirmation check for medium risk
     risk = get_risk(action)
-    if risk == Risk.medium and not confirm:
+    if risk != Risk.safe and not confirm:
         msg = "confirmation_required"
         raise PermissionError(msg)
 

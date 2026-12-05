@@ -168,7 +168,7 @@ def test_each_action_calls_matching_method(action: str) -> None:
 
 def test_unsupported_action_acked_false() -> None:
     fa = FakeActions()
-    ack = _dispatch("shutdown", {}, fa)
+    ack = _dispatch("unlock", {}, fa)  # the Windows agent cannot unlock
     assert ack["ok"] is False
     assert ack["error"] == "unsupported_action"
 

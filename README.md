@@ -79,6 +79,24 @@ python scripts\api_smoke_test.py --token <your HUB_API_TOKEN>
 
 To also send the safe commands `status`, `volume_up` and `volume_down` to a real paired device, add `--device-id <id>` (get the id from `GET /devices`). The script never sends `lock` or `sleep`. Every line prints PASS or FAIL.
 
+## Web interface, assistant and settings (version 0.2)
+
+With the hub running, open **http://127.0.0.1:8000/** in Chrome or Edge. On first use paste your `HUB_API_TOKEN` in the Settings window. The page has the orb (ten modes and an Emotion mode), the device dashboard (with Add device), a conversation panel, the command log, room sensors, routine suggestions, voice input, and hand gestures (open palm shows the dashboard, closed fist hides it).
+
+- **Voice:** the microphone button uses your browser's speech recognition (free). Replies are spoken by the browser, or by ElevenLabs if you add a key in Settings.
+- **Assistant:** sentences such as `lock my laptop` or `open chrome on the phone` are understood by built-in rules. Sentences the rules do not know can go to a language model (Gemini free tier or a local Ollama server) if you add one in Settings.
+- **Saving API keys:** keys are stored encrypted. Create the encryption key once and put it in `.env`:
+
+  ```powershell
+  python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+  ```
+
+  Set the printed value as `HUB_SECRET_KEY=...`, then restart the hub. Keep this value safe: without it saved keys cannot be read.
+- **Risky voice commands** (`shutdown`, `kill_app`, `unlock` by default) wait for a spoken "yes". Change this with `CONFIRM_ACTIONS` in `.env`.
+- **Room node:** `firmware/esp32_room_node/` is an ESP32 sketch for sensors and relays.
+
+See `Run_and_Test.md` for a step-by-step test guide and `docs/TESTING_LATER.md` for what is not yet tested.
+
 ## Run the checks
 
 From the repo root with the venv active:

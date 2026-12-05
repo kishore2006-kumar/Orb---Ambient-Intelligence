@@ -211,3 +211,27 @@ def delete_device(db: Session, device_id: str) -> bool:
     db.delete(device)
     db.commit()
     return True
+
+
+def refresh_fixed_capabilities(db: Session) -> int:
+    """Bring devices with a fixed capability set (virtual, adb, ios_stub) up to date.
+
+    Returns the number of devices changed. Windows agents report their own capabilities.
+    """
+    changed = 0
+    for device in db.query(Device).all():
+        wanted = _DRIVER_CAPABILITIES.get(device.driver)
+        if wanted is None:
+            continue
+        current = {c.capability for c in device.capabilities}
+        if current == set(wanted):
+            continue
+        for capability in current - set(wanted):
+            db.query(DeviceCapability).filter_by(
+                device_id=device.id, capability=capability
+            ).delete()
+        for capability in set(wanted) - current:
+            db.add(DeviceCapability(device_id=device.id, capability=capability))
+        changed += 1
+    db.commit()
+    return changed

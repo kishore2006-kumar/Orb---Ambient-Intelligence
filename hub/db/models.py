@@ -15,6 +15,7 @@ from sqlalchemy import (
     Integer,
     SmallInteger,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -56,6 +57,7 @@ class DeviceStatus(enum.StrEnum):
 class Risk(enum.StrEnum):
     safe = "safe"
     medium = "medium"
+    high = "high"
 
 
 class CommandStatus(enum.StrEnum):
@@ -182,3 +184,17 @@ class Event(Base):
     ts: Mapped[datetime] = mapped_column(nullable=False)
 
     device: Mapped[Device | None] = relationship("Device", back_populates="events")
+
+
+class ProviderSetting(Base):
+    """Which outside service ORB uses for a purpose ('llm' or 'tts'). Keys are stored encrypted."""
+
+    __tablename__ = "provider_settings"
+
+    purpose: Mapped[str] = mapped_column(String(16), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    model: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    voice: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    endpoint: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    encrypted_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(nullable=False)

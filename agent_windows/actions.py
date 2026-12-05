@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import os
+import re
 import subprocess
+import sys
+from pathlib import Path
 from typing import Any, Protocol, cast
 
 logger = logging.getLogger(__name__)
@@ -35,7 +39,64 @@ class Actions(Protocol):
 
     def launch_app(self, path: str) -> None: ...
 
+    def kill_app(self, name: str) -> None: ...
+
+    def shutdown(self) -> None: ...
+
     def status(self) -> dict[str, Any]: ...
+
+
+# Processes that must never be killed: stopping them crashes or logs out Windows.
+PROTECTED_PROCESSES = frozenset(
+    {
+        "system",
+        "registry",
+        "smss.exe",
+        "csrss.exe",
+        "wininit.exe",
+        "winlogon.exe",
+        "services.exe",
+        "lsass.exe",
+        "dwm.exe",
+        "fontdrvhost.exe",
+    }
+)
+_PROCESS_NAME_RE = re.compile(r"^[A-Za-z0-9 ._()+-]{1,64}$")
+SHUTDOWN_DELAY_SECONDS = 5
+
+
+def normalize_launch_target(target: str) -> str:
+    """Prepare text for launching like the Windows Run box (Win+R).
+
+    Accepts program names (chrome, cmd), paths and links (ms-settings:). A leading
+    'start ' is removed, so 'start ms-settings:' works too.
+    """
+    cleaned = target.strip()
+    if cleaned.lower().startswith("start "):
+        cleaned = cleaned[6:].strip()
+    return cleaned
+
+
+def process_image_name(name: str) -> str:
+    """Turn 'chrome' or 'chrome.exe' into the process image name 'chrome.exe'."""
+    cleaned = name.strip()
+    if not _PROCESS_NAME_RE.match(cleaned):
+        msg = "invalid_process_name"
+        raise ValueError(msg)
+    return cleaned if "." in cleaned else f"{cleaned}.exe"
+
+
+def _own_image_name() -> str:
+    """Image name of the running Python (so the agent never kills itself or the hub)."""
+    try:
+        return process_image_name(Path(sys.executable).name).lower()
+    except ValueError:
+        return ""
+
+
+def _system32(program: str) -> str:  # pragma: no cover
+    root = os.environ.get("SYSTEMROOT", r"C:\Windows")
+    return str(Path(root) / "System32" / program)
 
 
 def _windll() -> Any:  # pragma: no cover
@@ -124,7 +185,36 @@ class WindowsActions:
             self._send_appcommand(command)
 
     def launch_app(self, path: str) -> None:  # pragma: no cover
-        subprocess.Popen([path])  # noqa: S603
+        # ShellExecute, like the Run box: finds programs on PATH, registered apps and links
+        cast(Any, os).startfile(normalize_launch_target(path))
+
+    def kill_app(self, name: str) -> None:
+        image = process_image_name(name)
+        if image.lower() in PROTECTED_PROCESSES or image.lower() == _own_image_name():
+            msg = "protected_process"
+            raise PermissionError(msg)
+        result = self._run_tool(_system32("taskkill.exe"), ["/IM", image, "/F"])
+        if result.returncode == 128:
+            msg = "process_not_found"
+            raise RuntimeError(msg)
+        if result.returncode != 0:
+            msg = f"kill_failed: {result.stderr.strip()[:100]}"
+            raise RuntimeError(msg)
+
+    def shutdown(self) -> None:
+        # A short delay lets the reply reach the hub first; `shutdown /a` cancels it
+        result = self._run_tool(
+            _system32("shutdown.exe"), ["/s", "/t", str(SHUTDOWN_DELAY_SECONDS)]
+        )
+        if result.returncode != 0:
+            msg = f"shutdown_failed: {result.stderr.strip()[:100]}"
+            raise RuntimeError(msg)
+
+    @staticmethod
+    def _run_tool(program: str, args: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S603
+            [program, *args], capture_output=True, text=True, timeout=15, check=False
+        )
 
     def status(self) -> dict[str, Any]:
         import psutil

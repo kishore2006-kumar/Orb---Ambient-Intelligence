@@ -4,28 +4,55 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import sessionmaker
 
+from hub import clock
+from hub.api import assistant as assistant_router
 from hub.api import commands as commands_router
 from hub.api import devices as devices_router
 from hub.api import health as health_router
+from hub.api import providers as providers_router
+from hub.api import room as room_router
+from hub.api import voice as voice_router
 from hub.api import ws as ws_router
 from hub.api.errors import register_error_handlers
 from hub.api.ws import make_sync_broadcast
 from hub.bus.base import MessageBus
 from hub.bus.mqtt_bus import MqttBus
 from hub.config import Settings, get_settings
-from hub.db.models import Base, Profile
-from hub.db.session import make_engine, reset_engine
+from hub.db.models import Base, Device, Profile
+from hub.db.session import make_engine, reset_engine, upgrade_schema
 from hub.drivers.registry import init_default_drivers
+from hub.services.devices import refresh_fixed_capabilities
 
 logger = logging.getLogger(__name__)
+
+
+def _sync_capabilities(db: Any, device: Device, reported: Any) -> None:
+    """Let an agent update its own capability list (so upgrades need no re-pairing)."""
+    from hub.db.models import DeviceCapability
+    from hub.services.safety import KNOWN_ACTIONS
+
+    if not isinstance(reported, list) or not reported:
+        return
+    wanted = {c for c in reported if isinstance(c, str) and c in KNOWN_ACTIONS}
+    if not wanted:
+        return
+    current = {c.capability for c in device.capabilities}
+    for capability in current - wanted:
+        db.query(DeviceCapability).filter_by(device_id=device.id, capability=capability).delete()
+    for capability in wanted - current:
+        db.add(DeviceCapability(device_id=device.id, capability=capability))
 
 
 def _ensure_owner_profile(session_factory: sessionmaker) -> None:  # type: ignore[type-arg]
@@ -66,7 +93,10 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # Create tables
         Base.metadata.create_all(engine)
+        upgrade_schema(engine)
         _ensure_owner_profile(session_factory)
+        with session_factory() as upgrade_db:
+            refresh_fixed_capabilities(upgrade_db)
 
         # Message bus: the real MQTT bus unless one is injected (tests pass a MemoryBus).
         actual_bus: MessageBus = bus if bus is not None else MqttBus(s)
@@ -76,8 +106,10 @@ def create_app(
         # WebSocket broadcast, drivers, and bus subscriptions
         sync_broadcast = make_sync_broadcast(asyncio.get_event_loop())
         app.state.broadcast = sync_broadcast
+        app.state.bus = actual_bus
         init_default_drivers(bus=actual_bus, settings=s, adb_runner=adb_runner)
         _setup_subscriptions(actual_bus, session_factory, sync_broadcast, s)
+        _subscribe_room(app, actual_bus, sync_broadcast)
 
         yield
 
@@ -90,12 +122,14 @@ def create_app(
     app.state.settings = s
     app.state.session_factory = session_factory
     app.state.adb_runner = adb_runner
+    app.state.room = {}
+    app.state.bus = None
 
     # CORS
     app.add_middleware(
         CORSMiddleware,
         allow_origins=s.cors_origins_list,
-        allow_methods=["GET", "POST", "DELETE"],
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["X-Hub-Token", "Content-Type"],
     )
 
@@ -104,11 +138,55 @@ def create_app(
     app.include_router(devices_router.router)
     app.include_router(commands_router.router)
     app.include_router(ws_router.router)
+    app.include_router(assistant_router.router)
+    app.include_router(providers_router.router)
+    app.include_router(voice_router.router)
+    app.include_router(room_router.router)
+
+    # The web interface (orb, dashboard, voice) is served by the hub itself
+    web_dir = Path(__file__).parent / "web"
+    if web_dir.is_dir():
+        app.mount("/ui", StaticFiles(directory=str(web_dir), html=True), name="ui")
+
+    @app.get("/", include_in_schema=False)
+    def root() -> RedirectResponse:
+        return RedirectResponse("/ui/")
 
     # Error handlers
     register_error_handlers(app)
 
     return app
+
+
+_ROOM_ID = re.compile(r"^[a-z0-9_-]{1,32}$")
+
+
+def _subscribe_room(app: FastAPI, bus: MessageBus, broadcast: Any) -> None:
+    """Keep the latest sensor readings from ESP32 room nodes."""
+
+    def on_room(topic: str, payload: dict[str, Any]) -> None:
+        parts = topic.split("/")
+        if len(parts) != 4 or not _ROOM_ID.match(parts[2]):
+            return
+        clean: dict[str, Any] = {}
+        for key in ("temperature", "humidity", "light"):
+            value = payload.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                clean[key] = round(float(value), 1)
+        motion = payload.get("motion")
+        if isinstance(motion, (bool, int)):
+            clean["motion"] = bool(motion)
+        relays = payload.get("relays")
+        if isinstance(relays, list):
+            clean["relays"] = [bool(r) for r in relays[:8]]
+        clean["updated"] = clock.utcnow().isoformat()
+        app.state.room[parts[2]] = clean
+        try:
+            broadcast("room_state", {"room": parts[2], **clean})
+        except Exception:
+            logger.debug("Could not broadcast room state", exc_info=True)
+
+    bus.subscribe("orb/rooms/+/sensors", on_room)
 
 
 def _setup_subscriptions(
@@ -188,6 +266,7 @@ def _setup_subscriptions(
                 device.battery = battery
             device.state_json = new_state
             device.last_seen = clock.utcnow()
+            _sync_capabilities(db, device, payload.get("capabilities"))
 
             state_changed = new_state != old_state
             if state_changed:

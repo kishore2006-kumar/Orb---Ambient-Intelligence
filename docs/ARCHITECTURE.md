@@ -15,9 +15,9 @@
 | Driver | Device types | Capabilities |
 |---|---|---|
 | `windows_agent` | laptop, pc | those declared at pairing (lock, sleep, mute, unmute, volume_up, volume_down, launch_app, status) |
-| `adb` | phone, tablet (Android) | all nine actions (mute/unmute is a toggle) |
+| `adb` | phone, tablet (Android) | all actions except shutdown (mute/unmute is a toggle; unlock wakes the screen and types the PIN) |
 | `ios_stub` | phone, tablet (iOS, iPadOS) | `status` only (Apple blocks remote control) |
-| `virtual` | any | all nine; in-memory simulation for development and tests |
+| `virtual` | any | all twelve; in-memory simulation for development and tests |
 
 ## Command flow
 
@@ -27,7 +27,7 @@
 4. For a Windows agent the hub publishes to `orb/devices/{id}/cmd` and waits for `orb/devices/{id}/ack` (timeout from `COMMAND_TIMEOUT_SECONDS`).
 5. The command becomes `acked`, `failed` or `timeout`; new state is merged into the device and pushed over `WS /ws/ui`.
 
-Bulk commands (`POST /commands/bulk`) run the same steps per device. Any bulk request containing a `medium` action (lock, sleep, launch_app) needs `"confirm": true`.
+Bulk commands (`POST /commands/bulk`) run the same steps per device. Any bulk request containing a medium or high risk action needs `"confirm": true`.
 
 ## Pairing flow (Windows agents)
 
@@ -38,4 +38,16 @@ Bulk commands (`POST /commands/bulk`) run the same steps per device. Any bulk re
 
 ## Security rules
 
-Only nine fixed actions exist; no unlock, shutdown or arbitrary commands. No `shell=True` anywhere. `launch_app` uses allowlists (agent config for Windows, `ANDROID_APP_ALLOWLIST` for Android). Secrets live in `.env` and `agent_windows/config.json`, both git-ignored. `HUB_API_TOKEN` has no default and the placeholder value is rejected at startup.
+Twelve fixed actions exist and every request is checked against them. Each action has a risk tier: **safe** (status, wake, mute, unmute, volume), **medium** (lock, sleep) and **high** (launch_app, kill_app, shutdown, unlock). High risk actions can start any program, stop programs, power a device off or unlock it, so the hub token is effectively the key to every device: keep it long and secret, and keep the hub on 127.0.0.1. No `shell=True` anywhere; programs start without a shell. Critical Windows processes cannot be killed, a PIN is never stored, logged or sent to outside services, and unlock is limited to 3 attempts per device in 5 minutes. Secrets live in `.env` and `agent_windows/config.json`, both git-ignored.
+
+## Assistant, web interface and room node (version 0.2)
+
+| Part | Where | Job |
+|---|---|---|
+| Web interface | `hub/web/`, served at `/ui/` | Orb, dashboard with add-device, conversation, command log, room panel, voice input, hand gestures, settings |
+| Assistant | `hub/assistant/` | Understands a sentence (built-in rules first, optional language model second), runs the commands, picks the orb emotion, asks for a spoken yes before risky actions |
+| Providers | `hub/providers/` | Saves language model and voice settings; API keys are stored encrypted with `HUB_SECRET_KEY` |
+| Habits | `hub/assistant/habits.py` | Finds actions repeated at the same hour on several days and suggests routines |
+| Room node | `firmware/esp32_room_node/` | ESP32 with sensors and relays, talking over MQTT topics `orb/rooms/<room>/sensors` and `orb/rooms/<room>/relay/<n>/set` |
+
+A spoken sentence flows: browser speech recognition, `POST /assistant/utterance`, understanding, safety checks and the normal command pipeline, then a reply that the browser speaks (or ElevenLabs if configured) and an emotion that sets the orb. Hand gestures run entirely in the browser with MediaPipe (open palm shows the dashboard, closed fist hides it).

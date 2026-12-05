@@ -5,8 +5,8 @@ from __future__ import annotations
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Android app allowlist — constant; never user-supplied.
-ANDROID_APP_ALLOWLIST: dict[str, str] = {
+# Friendly names for common Android apps. Any valid package name also works.
+ANDROID_APP_ALIASES: dict[str, str] = {
     "chrome": "com.android.chrome",
     "youtube": "com.google.android.youtube",
     "settings": "com.android.settings",
@@ -28,6 +28,12 @@ class Settings(BaseSettings):
     pairing_code_ttl_seconds: int = 300
     adb_path: str = "adb"
     cors_origins: str = "http://localhost:5500,http://127.0.0.1:5500"
+    # Key used to encrypt API keys stored for outside services (a Fernet key; see README)
+    hub_secret_key: str = ""
+    # Spoken commands that need a spoken "yes" first. Empty means no confirmation at all.
+    confirm_actions: str = "shutdown,kill_app,unlock"
+    # Hours to add to UTC when grouping commands by time of day (330 = India)
+    local_utc_offset_minutes: int = 330
 
     @field_validator("hub_api_token")
     @classmethod
@@ -35,6 +41,10 @@ class Settings(BaseSettings):
         if not value or value.startswith("CHANGE_ME"):
             raise ValueError("Set HUB_API_TOKEN in .env to a long random string")
         return value
+
+    @property
+    def confirm_actions_set(self) -> frozenset[str]:
+        return frozenset(a.strip() for a in self.confirm_actions.split(",") if a.strip())
 
     @property
     def cors_origins_list(self) -> list[str]:

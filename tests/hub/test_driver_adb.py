@@ -101,11 +101,23 @@ def test_runner_never_uses_shell(monkeypatch: pytest.MonkeyPatch) -> None:
     assert calls[0].get("shell") is False
 
 
-def test_unknown_app_rejected(driver: AdbDriver) -> None:
-    device = _device()
-    result = driver.execute(device, "launch_app", {"app": "unknownapp"})
-    assert not result.ok
-    assert result.error == "app_not_allowed"
+def test_invalid_package_rejected(driver: AdbDriver) -> None:
+    for app in ("unknownapp", "bad name; rm -rf /", "com.x y"):
+        result = driver.execute(_device(), "launch_app", {"app": app})
+        assert not result.ok
+        assert result.error == "invalid_package"
+
+
+def test_any_valid_package_can_be_launched_and_killed(
+    driver: AdbDriver, fake_runner: FakeAdbRunner
+) -> None:
+    assert driver.execute(_device(), "launch_app", {"app": "com.example.game"}).ok
+    assert driver.execute(_device(), "kill_app", {"app": "com.example.game"}).ok
+    assert driver.execute(_device(), "kill_app", {"app": "chrome"}).ok
+    shells = [call[3:] for call in fake_runner.calls]
+    assert shells[0][:5] == ["shell", "monkey", "-p", "com.example.game", "-c"]
+    assert shells[1] == ["shell", "am", "force-stop", "com.example.game"]
+    assert shells[2] == ["shell", "am", "force-stop", "com.android.chrome"]
 
 
 def test_status_parses_battery(driver: AdbDriver, fake_runner: FakeAdbRunner) -> None:

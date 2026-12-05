@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import re
 import subprocess
+import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from hub.config import ANDROID_APP_ALLOWLIST, Settings, get_settings
+from hub.config import ANDROID_APP_ALIASES, Settings, get_settings
 from hub.drivers.base import DeviceDriver, DriverResult
 
 ADB_CAPABILITIES: list[str] = [
@@ -19,8 +20,15 @@ ADB_CAPABILITIES: list[str] = [
     "volume_up",
     "volume_down",
     "launch_app",
+    "kill_app",
+    "unlock",
     "status",
 ]
+
+# Android package name, for example com.android.chrome
+_PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$")
+# Pause between the steps of an unlock so the screen can react
+_UNLOCK_STEP_DELAY = 0.6
 
 # Address must be host:port; port must be numeric and ≤ 65535
 _ADDRESS_RE = re.compile(r"^[0-9A-Za-z.\-]+:\d{2,5}$")
@@ -112,6 +120,8 @@ class AdbDriver(DeviceDriver):
         self._settings = settings or get_settings()
         # Per-device muted state tracking (best-effort)
         self._muted: dict[str, bool] = {}
+        # Replaceable in tests so unlock steps do not really wait
+        self._sleep = time.sleep
 
     def _run(self, base: list[str], extra: list[str]) -> RunResult:
         timeout = self._settings.command_timeout_seconds
@@ -176,14 +186,13 @@ class AdbDriver(DeviceDriver):
             result = self._run(base, ["shell", "input", "keyevent", "KEYCODE_VOLUME_MUTE"])
             if result.returncode == 0:
                 self._muted[device.id] = action == "mute"
-        elif action == "launch_app":
-            app = params.get("app", "")
-            package = ANDROID_APP_ALLOWLIST.get(app)
-            if package is None:
-                return DriverResult(ok=False, error="app_not_allowed", state={})
-            result = self._run(
-                base,
-                [
+        elif action in ("launch_app", "kill_app"):
+            name = str(params.get("app", ""))
+            package = ANDROID_APP_ALIASES.get(name.lower(), name)
+            if not _PACKAGE_RE.match(package):
+                return DriverResult(ok=False, error="invalid_package", state={})
+            if action == "launch_app":
+                command = [
                     "shell",
                     "monkey",
                     "-p",
@@ -191,8 +200,12 @@ class AdbDriver(DeviceDriver):
                     "-c",
                     "android.intent.category.LAUNCHER",
                     "1",
-                ],
-            )
+                ]
+            else:
+                command = ["shell", "am", "force-stop", package]
+            result = self._run(base, command)
+        elif action == "unlock":
+            return self._unlock(base, params)
         elif action == "status":
             result = self._run(base, ["shell", "dumpsys", "battery"])
             if result.returncode != 0:
@@ -206,10 +219,33 @@ class AdbDriver(DeviceDriver):
             return self._error_result(result)
 
         state: dict[str, Any] = {}
+        if action in ("lock", "sleep"):
+            state["locked"] = True
         if action in ("mute", "unmute"):
             state["muted"] = self._muted.get(device.id, action == "mute")
 
         return DriverResult(ok=True, error=None, state=state, battery=None)
+
+    def _unlock(self, base: list[str], params: dict[str, Any]) -> DriverResult:
+        """Wake the screen, dismiss the lock screen and type the PIN if one was given.
+
+        Best effort: lock screens differ between phone makers. The PIN is digits only (checked
+        earlier) and is never written to any log or error message.
+        """
+        wake = self._run(base, ["shell", "input", "keyevent", "KEYCODE_WAKEUP"])
+        if wake.returncode != 0 or wake.stderr in ("adb_timeout", "adb_not_found"):
+            return self._error_result(wake)
+        # Older Android versions lack this command; its failure is not fatal
+        self._run(base, ["shell", "wm", "dismiss-keyguard"])
+        self._sleep(_UNLOCK_STEP_DELAY)
+        pin = params.get("pin")
+        if pin:
+            typed = self._run(base, ["shell", "input", "text", str(pin)])
+            self._sleep(_UNLOCK_STEP_DELAY / 2)
+            enter = self._run(base, ["shell", "input", "keyevent", "KEYCODE_ENTER"])
+            if typed.returncode != 0 or enter.returncode != 0:
+                return DriverResult(ok=False, error="unlock_failed", state={})
+        return DriverResult(ok=True, error=None, state={"locked": False, "asleep": False})
 
     @staticmethod
     def _parse_battery(dumpsys_output: str) -> int | None:

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ORB</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="orb"></canvas>
+
+<header id="top">
+  <div class="brand"><b>ORB</b><span id="orbname"></span><span id="orbsub"></span><span id="status"></span></div>
+  <div class="prompt">
+    <button id="mic" title="Speak to ORB">🎤</button>
+    <input id="say" type="text" placeholder="Say or type: lock my laptop" autocomplete="off">
+    <button id="send">Send</button>
+  </div>
+  <div class="tools">
+    <label class="sw"><input type="checkbox" id="rnd"><span></span>Random</label>
+    <button id="gbtn" title="Open palm shows the dashboard, closed fist hides it">✋ Gestures</button>
+    <button id="dbtn">Devices</button>
+    <button id="sbtn">⚙ Settings</button>
+  </div>
+</header>
+
+<nav id="modes"></nav>
+
+<aside id="left" class="panel"><h3>Conversation</h3><div id="chat"></div></aside>
+<aside id="right" class="panel">
+  <h3>Command log</h3><div id="log"></div>
+  <h3>Room</h3><div id="room"></div>
+  <h3>Suggestions</h3><div id="sugg"></div>
+</aside>
+
+<section id="dash">
+  <div class="dh">
+    <div><h3>Connected devices</h3><small id="dsum"></small></div>
+    <button id="addbtn" class="accent">+ Add device</button>
+  </div>
+  <div id="grid"></div>
+</section>
+
+<video id="cam" playsinline muted></video>
+<div id="toast"></div>
+<div id="modal" class="modal"><div class="box" id="mbox"></div></div>
+<script src="app.js"></script>
+</body>
+</html>

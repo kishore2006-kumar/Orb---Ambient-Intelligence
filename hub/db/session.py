@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from hub.config import Settings, get_settings
+
+logger = logging.getLogger(__name__)
 
 _engine: Engine | None = None
 _SessionLocal: sessionmaker[Session] | None = None
@@ -59,3 +62,20 @@ def reset_engine() -> None:
     global _engine, _SessionLocal
     _engine = None
     _SessionLocal = None
+
+
+def upgrade_schema(engine: Engine) -> None:
+    """Apply small, repeatable upgrades that create_all cannot do on an existing database.
+
+    MySQL stores the risk column as an ENUM, so the new 'high' value must be added to it.
+    Running this on every start is safe: it changes nothing once the column is up to date.
+    """
+    if engine.dialect.name != "mysql":
+        return
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text("ALTER TABLE commands MODIFY risk ENUM('safe','medium','high') NOT NULL")
+            )
+    except Exception:
+        logger.exception("Could not upgrade the commands.risk column")

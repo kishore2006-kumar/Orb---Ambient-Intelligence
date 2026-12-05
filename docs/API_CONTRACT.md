@@ -3,6 +3,25 @@
 Base URL (local): `http://127.0.0.1:8000`. All bodies are JSON. Every endpoint except `GET /health`
 and `POST /devices/pair/confirm` needs the header `X-Hub-Token: <HUB_API_TOKEN>`.
 
+## Version 0.2 additions
+
+**Actions and risk.** Twelve actions exist: `lock, unlock, sleep, wake, mute, unmute, volume_up, volume_down, launch_app, kill_app, shutdown, status`. Risk: `safe` (status, wake, mute, unmute, volume), `medium` (lock, sleep), `high` (launch_app, kill_app, shutdown, unlock). Bulk requests with any medium or high action need `"confirm": true`. `launch_app` and `kill_app` take `{"app": "<text up to 260 characters>"}` (Windows runs it like the Run box; Android needs a package name or `chrome`, `youtube`, `settings`). `unlock` takes `{}` or `{"pin": "<4 to 16 digits>"}`; the PIN is stored and returned as `***`, and unlock is limited to 3 attempts per device in 5 minutes (429 `too_many_attempts`). The earlier statement that the action list is limited to nine actions no longer applies.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /assistant/utterance` | Body `{text, session_id?}`. Understands a sentence, runs any commands, returns `{reply, orb_emotion, detected_emotion, confidence, needs_confirmation, understood, results[]}` |
+| `GET /assistant/suggestions` | Routine ideas from repeated commands |
+| `GET /providers` | Saved language model and voice settings (never the key) |
+| `PUT /providers/{llm\|tts}` | Save settings: `{provider, model?, voice?, endpoint?, api_key?}` (keys need `HUB_SECRET_KEY`) |
+| `DELETE /providers/{purpose}` | Remove a setting |
+| `POST /providers/llm/test` | Check the saved language model |
+| `POST /voice/speak` | Body `{text}`; returns audio, or 404 `tts_not_configured` (use the browser voice) |
+| `GET /room` | Latest ESP32 room node readings |
+| `POST /room/{room}/relays/{0-7}` | Body `{on: true\|false}`; switch a relay |
+| `GET /` , `GET /ui/` | The web interface |
+
+New error codes: `provider_not_supported`, `invalid_endpoint`, `invalid_voice`, `api_key_required` (422); `secret_key_missing`, `secret_key_invalid` (503); `unknown_purpose`, `llm_not_configured`, `tts_not_configured` (404); `llm_failed`, `tts_failed` (502); `invalid_package` and `unlock_failed` and `protected_process` and `process_not_found` (command `failed` results).
+
 ## Common mistakes
 
 | You sent | Result | Use instead |

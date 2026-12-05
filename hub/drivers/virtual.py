@@ -5,19 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from hub.drivers.base import DeviceDriver, DriverResult
+from hub.services.safety import KNOWN_ACTIONS
 
 # All capabilities supported by the virtual driver
-VIRTUAL_CAPABILITIES: list[str] = [
-    "lock",
-    "sleep",
-    "wake",
-    "mute",
-    "unmute",
-    "volume_up",
-    "volume_down",
-    "launch_app",
-    "status",
-]
+VIRTUAL_CAPABILITIES: list[str] = sorted(KNOWN_ACTIONS)
 
 _DEFAULT_STATE: dict[str, Any] = {
     "locked": False,
@@ -63,7 +54,13 @@ class VirtualDriver(DeviceDriver):
             state["muted"] = False
         elif action == "volume_down":
             state["volume"] = max(0, state["volume"] - 10)
-        elif action == "launch_app":
+        elif action == "unlock":
+            state["locked"] = False
+            state["asleep"] = False
+        elif action == "shutdown":
+            state["powered_off"] = True
+            state["asleep"] = True
+        elif action in ("launch_app", "kill_app"):
             pass  # always ok
         elif action == "status":
             pass  # just return state

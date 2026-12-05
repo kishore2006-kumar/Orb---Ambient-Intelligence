@@ -45,6 +45,12 @@ class FakeActions:
     def launch_app(self, path: str) -> None:
         self._do(f"launch:{path}")
 
+    def kill_app(self, name: str) -> None:
+        self._do(f"kill:{name}")
+
+    def shutdown(self) -> None:
+        self._do("shutdown")
+
     def status(self) -> dict[str, Any]:
         if self.status_raises:
             raise RuntimeError("no battery")
@@ -178,16 +184,52 @@ def test_run_handles_each_action(
         assert ack["state"][state_key] is state_value
 
 
-def test_run_launch_app_allowed_and_blocked(running: tuple[FakeMqtt, FakeActions]) -> None:
+def test_run_launch_app_runs_any_target(running: tuple[FakeMqtt, FakeActions]) -> None:
     client, actions = running
-    ok = _send(client, {"command_id": "c1", "action": "launch_app", "params": {"app": "notepad"}})
-    assert ok["ok"] is True
-    assert actions.calls == ["launch:C:\\notepad.exe"]
+    targets = ["notepad", "chrome", "start ms-settings:", "C:\\Tools\\x.exe"]
+    for index, target in enumerate(targets):
+        ack = _send(
+            client, {"command_id": f"c{index}", "action": "launch_app", "params": {"app": target}}
+        )
+        assert ack["ok"] is True
+    assert actions.calls == [f"launch:{target}" for target in targets]
 
-    blocked = _send(client, {"command_id": "c2", "action": "launch_app", "params": {"app": "evil"}})
-    assert blocked["ok"] is False
-    assert blocked["error"] == "app_not_allowed"
-    assert actions.calls == ["launch:C:\\notepad.exe"]
+
+@pytest.mark.parametrize("params", [{}, {"app": ""}, {"app": "   "}, {"app": 5}])
+def test_run_launch_and_kill_need_an_app_name(
+    running: tuple[FakeMqtt, FakeActions], params: dict[str, Any]
+) -> None:
+    client, actions = running
+    for action in ("launch_app", "kill_app"):
+        ack = _send(client, {"command_id": "c1", "action": action, "params": params})
+        assert ack["ok"] is False
+        assert ack["error"] == "invalid_params"
+    assert actions.calls == []
+
+
+def test_run_kill_app_and_shutdown(running: tuple[FakeMqtt, FakeActions]) -> None:
+    client, actions = running
+    kill = _send(client, {"command_id": "c1", "action": "kill_app", "params": {"app": "chrome"}})
+    assert kill["ok"] is True
+    ack = _send(client, {"command_id": "c2", "action": "shutdown", "params": {}})
+    assert ack["ok"] is True
+    assert actions.calls == ["kill:chrome", "shutdown"]
+
+
+def test_run_kill_failure_is_reported(running: tuple[FakeMqtt, FakeActions]) -> None:
+    client, actions = running
+    actions.fail_on = "kill:chrome"
+    ack = _send(client, {"command_id": "c1", "action": "kill_app", "params": {"app": "chrome"}})
+    assert ack["ok"] is False
+    assert ack["error"] == "boom"
+
+
+def test_heartbeat_reports_capabilities(running: tuple[FakeMqtt, FakeActions]) -> None:
+    client, _ = running
+    client.on_connect(client, None, None, 0, None)
+    heartbeat = client.published[-1][1]
+    assert {"kill_app", "shutdown", "launch_app"} <= set(heartbeat["capabilities"])
+    assert "unlock" not in heartbeat["capabilities"]
 
 
 def test_run_unsupported_action_and_action_failure(running: tuple[FakeMqtt, FakeActions]) -> None:

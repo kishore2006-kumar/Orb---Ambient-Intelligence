@@ -21,7 +21,10 @@ from tests.conftest import AUTH
         ("volume_down", Risk.safe),
         ("lock", Risk.medium),
         ("sleep", Risk.medium),
-        ("launch_app", Risk.medium),
+        ("launch_app", Risk.high),
+        ("kill_app", Risk.high),
+        ("shutdown", Risk.high),
+        ("unlock", Risk.high),
     ],
 )
 def test_risk_for_each_action(action: str, expected_risk: Risk) -> None:
@@ -30,7 +33,7 @@ def test_risk_for_each_action(action: str, expected_risk: Risk) -> None:
 
 @pytest.mark.parametrize(
     "action",
-    ["unlock", "shutdown", "restart", "format", "rm", "", "LOCK"],
+    ["restart", "reboot", "format", "rm", "volume", "", "LOCK", "Unlock"],
 )
 def test_unknown_actions_rejected(action: str, client: TestClient) -> None:
     resp = client.post(
@@ -46,8 +49,12 @@ def test_unknown_actions_rejected(action: str, client: TestClient) -> None:
     "params",
     [
         {},  # missing app key
-        {"app": "Bad App!"},  # invalid chars
-        {"app": "a" * 65},  # too long
+        {"app": ""},  # empty
+        {"app": "   "},  # blank
+        {"app": "a" * 261},  # too long
+        {"app": "bad\nname"},  # control character
+        {"app": 5},  # not text
+        {"app": "x", "extra": 1},  # unexpected key
     ],
 )
 def test_launch_app_param_validation(params: dict, client: TestClient) -> None:  # type: ignore[type-arg]

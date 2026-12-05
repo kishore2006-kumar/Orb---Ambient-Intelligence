@@ -31,6 +31,8 @@ AGENT_CAPABILITIES = [
     "volume_up",
     "volume_down",
     "launch_app",
+    "kill_app",
+    "shutdown",
     "status",
 ]
 
@@ -65,6 +67,7 @@ def _build_heartbeat(
         "online": True,
         "battery": battery,
         "state": state,
+        "capabilities": AGENT_CAPABILITIES,
     }
 
 
@@ -91,7 +94,6 @@ def cmd_run(config_path: str | None) -> None:
 
     device_id = config.get("device_id")
     device_token = config.get("device_token")
-    app_allowlist: dict[str, str] = config.get("app_allowlist", {})
 
     if not device_id or not device_token:
         print("ERROR: device_id and device_token must be set. Run 'pair' first.", file=sys.stderr)
@@ -190,14 +192,18 @@ def cmd_run(config_path: str | None) -> None:
                 actions.volume_up()
             elif action == "volume_down":
                 actions.volume_down()
-            elif action == "launch_app":
-                app_name = params.get("app", "")
-                path = app_allowlist.get(app_name)
-                if path is None:
+            elif action in ("launch_app", "kill_app"):
+                app_name = params.get("app")
+                if not isinstance(app_name, str) or not app_name.strip():
                     ok = False
-                    error = "app_not_allowed"
+                    error = "invalid_params"
+                elif action == "launch_app":
+                    actions.launch_app(app_name)
                 else:
-                    actions.launch_app(path)
+                    actions.kill_app(app_name)
+            elif action == "shutdown":
+                actions.shutdown()
+                state["asleep"] = True
             elif action == "status":
                 pass  # state is returned as-is
         except Exception as exc:  # noqa: BLE001
