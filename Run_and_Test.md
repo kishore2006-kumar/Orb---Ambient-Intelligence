@@ -28,9 +28,11 @@ You need several PowerShell windows. Each one has one job. Open them one by one 
 Open PowerShell **as Administrator** (right-click, Run as administrator):
 
 ```powershell
+
 Stop-Service -Name "mosquitto" -ErrorAction SilentlyContinue
 cd "C:\Program Files\Mosquitto"
 .\mosquitto.exe -c C:\mosquitto\orb.conf -v
+
 ```
 
 Leave it open. (If a Windows service already runs Mosquitto with the right settings, you can skip this window.)
@@ -38,9 +40,11 @@ Leave it open. (If a Windows service already runs Mosquitto with the right setti
 ### Window B: the hub
 
 ```powershell
+
 cd K:\ORB-Project
 .\.venv\Scripts\Activate.ps1
 uvicorn hub.main:create_app --factory --host 127.0.0.1 --port 8000
+
 ```
 
 **Important:** `--factory` is required. Without it the hub does not start.
@@ -51,7 +55,9 @@ You should see `Application startup complete.` Leave it open.
 1. In **window D** (any folder), ask the hub for a pairing code. Replace `<your HUB_API_TOKEN>` with the value in `K:\ORB-Project\.env`:
 
    ```powershell
+
    Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/devices/pair/start -Headers @{ "X-Hub-Token" = "<your HUB_API_TOKEN>" } -ContentType "application/json" -Body '{"device_type":"laptop","os":"windows"}'
+
    ```
 
    It prints a `code`. The code works **once** and expires in **5 minutes**, so use it at once.
@@ -59,10 +65,14 @@ You should see `Application startup complete.` Leave it open.
 2. In **window C**:
 
    ```powershell
+
    cd K:\ORB-Project
    .\.venv\Scripts\Activate.ps1
    python -m agent_windows.main pair --code <THE_CODE>
+
+
    python -m agent_windows.main run
+
    ```
 
    Leave it open. After the first time you only need the last line (`python -m agent_windows.main run`).
@@ -93,20 +103,24 @@ If something looks wrong, use the PowerShell steps below to see exactly what the
 Open `K:\ORB-Project\.env` in Notepad, find `HUB_API_TOKEN=...`, copy everything **after** the `=`. Then paste this in window D, replacing `<your token>` (keep the quote marks, remove the `< >`):
 
 ```powershell
+
 $token = "<your token>"
 $base  = "http://127.0.0.1:8000"
 $h     = @{ "X-Hub-Token" = $token }
+
 ```
 
 Then paste this helper. It sends one command and prints a short result:
 
 ```powershell
+
 function Send-Cmd($id, $action, $params = '{}') {
   $body = '{"device_id":"' + $id + '","action":"' + $action + '","params":' + $params + ',"source":"api"}'
   try {
     Invoke-RestMethod -Method Post -Uri "$base/commands" -Headers $h -ContentType "application/json" -Body $body |
       Select-Object action, status, risk, error
   } catch { $_.ErrorDetails.Message }
+
 }
 ```
 
@@ -115,8 +129,10 @@ These settings live **only in this window**. If you close it, repeat Step 1.
 ### Step 2: health and security
 
 ```powershell
+
 Invoke-RestMethod "$base/health"
 try { Invoke-RestMethod "$base/devices" } catch { $_.Exception.Response.StatusCode.value__ }
+
 ```
 
 **You should see:** `status ok`, `version 0.1.0`, then `401` (the hub refuses requests without the token).
@@ -126,11 +142,13 @@ try { Invoke-RestMethod "$base/devices" } catch { $_.Exception.Response.StatusCo
 A virtual device is a pretend device, so nothing real is touched.
 
 ```powershell
+
 $v = Invoke-RestMethod -Method Post -Uri "$base/devices/virtual" -Headers $h -ContentType "application/json" -Body '{"name":"Manual Tablet","type":"tablet","os":"android"}'
 $v | Select-Object id, name, type, driver
 foreach ($a in "status","wake","mute","unmute","volume_up","volume_down","lock","unlock","sleep","shutdown") { Send-Cmd $v.id $a }
 Send-Cmd $v.id "launch_app" '{"app":"notepad"}'
 Send-Cmd $v.id "kill_app" '{"app":"notepad"}'
+
 ```
 
 **You should see:** every row `status = acked`. The `risk` column shows `safe` for status, wake, mute, unmute and volume; `medium` for lock and sleep; `high` for unlock, shutdown, launch_app and kill_app.
@@ -138,12 +156,14 @@ Send-Cmd $v.id "kill_app" '{"app":"notepad"}'
 ### Step 4: things that must be rejected
 
 ```powershell
+
 Send-Cmd $v.id "reboot"
 Send-Cmd $v.id "volume"
 Send-Cmd $v.id "launch_app"
 Send-Cmd $v.id "volume_up" '{"x":1}'
 Send-Cmd $v.id "unlock" '{"pin":"12"}'
 Send-Cmd "no-such-id" "status"
+
 ```
 
 **You should see these codes, in order:** `unknown_action`, `unknown_action`, `invalid_params`, `invalid_params`, `invalid_params`, `device_not_found`.
@@ -153,10 +173,12 @@ Send-Cmd "no-such-id" "status"
 A bulk command that is not `safe` must be confirmed.
 
 ```powershell
+
 $b1 = '{"device_ids":["' + $v.id + '"],"action":"lock","params":{},"source":"api"}'
 try { Invoke-RestMethod -Method Post -Uri "$base/commands/bulk" -Headers $h -ContentType "application/json" -Body $b1 } catch { $_.ErrorDetails.Message }
 $b2 = '{"device_ids":["' + $v.id + '"],"action":"lock","params":{},"source":"api","confirm":true}'
 Invoke-RestMethod -Method Post -Uri "$base/commands/bulk" -Headers $h -ContentType "application/json" -Body $b2 | ConvertTo-Json -Depth 5
+
 ```
 
 **You should see:** first an error with `confirmation_required`, then a result block.
@@ -164,7 +186,9 @@ Invoke-RestMethod -Method Post -Uri "$base/commands/bulk" -Headers $h -ContentTy
 ### Step 6: history
 
 ```powershell
+
 Invoke-RestMethod "$base/commands?limit=5" -Headers $h | Select-Object action, status, risk, created_at
+
 ```
 
 **You should see:** at most 5 rows, newest first.
@@ -181,20 +205,24 @@ Invoke-RestMethod "$base/commands?limit=5" -Headers $h | Select-Object action, s
 Windows A, B and C must be running.
 
 ```powershell
+
 $devs = Invoke-RestMethod "$base/devices" -Headers $h
 $devs | Select-Object id, name, driver, status, battery
 $lap = @($devs | Where-Object { $_.driver -eq "windows_agent" })[0]
+
 ```
 
 The laptop should say `online` within 30 seconds. Run these **one at a time** and watch the laptop:
 
 ```powershell
+
 Send-Cmd $lap.id "status"
 Send-Cmd $lap.id "volume_up"
 Send-Cmd $lap.id "volume_down"
 Send-Cmd $lap.id "mute"
 Send-Cmd $lap.id "unmute"
 Send-Cmd $lap.id "launch_app" '{"app":"notepad"}'
+
 ```
 
 **You should see:** each row `acked`, volume moving about 10 points each time, and Notepad opening.
@@ -203,7 +231,9 @@ Do `lock` and `sleep` **last**, because they lock and sleep the laptop that also
 ### Step 9: clean up
 
 ```powershell
+
 Invoke-RestMethod -Method Delete -Uri "$base/devices/$($v.id)" -Headers $h
+
 ```
 
 ---
@@ -217,7 +247,9 @@ These are the **high risk** actions. They can start any program, stop programs, 
 Windows opens it the same way the **Run box (Win + R)** does, so anything you can type there works.
 
 ```powershell
+
 Send-Cmd $lap.id "launch_app" '{"app":"chrome"}'
+
 ```
 
 Common names (replace `chrome` above):
@@ -246,7 +278,9 @@ If Windows cannot find it, the command comes back `failed` with a "cannot find t
 Use the **process name** shown on the Details tab of Task Manager. `.exe` is added for you.
 
 ```powershell
+
 Send-Cmd $lap.id "kill_app" '{"app":"chrome"}'
+
 ```
 
 | To close | Type |
@@ -262,7 +296,9 @@ All windows of that program close, and unsaved work in them is lost. Critical Wi
 ### Turn the laptop off (`shutdown`)
 
 ```powershell
+
 Send-Cmd $lap.id "shutdown"
+
 ```
 
 The laptop shuts down after **5 seconds**. To cancel, run `shutdown /a` in any PowerShell window within those 5 seconds. Save your work first.
@@ -272,8 +308,10 @@ The laptop shuts down after **5 seconds**. To cancel, run `shutdown /a` in any P
 - **Android phones and tablets (over ADB):** supported.
 
   ```powershell
+
   Send-Cmd $ph.id "unlock"
   Send-Cmd $ph.id "unlock" '{"pin":"1234"}'
+  
   ```
 
   Before you try it: the phone must be paired and online (`/devices/adb/pair`), and you should test on a spare phone first, because lock screens differ between makers. The screen wakes, the lock screen is dismissed and, if you gave a PIN, the PIN is typed and Enter pressed. The PIN must be digits only, is never saved (the history shows `***`), and only **3 attempts per 5 minutes** are allowed to avoid locking the phone.
